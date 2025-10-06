@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minha Chatbot Gemini</title>
+    <style>
+        /* Estilos CSS para a "Beleza da Página" */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f4f7f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .chat-container {
+            width: 100%;
+            max-width: 500px;
+            height: 80vh;
+            background-color: #fff;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .chat-header {
+            background-color: #4A90E2;
+            color: white;
+            padding: 15px;
+            font-size: 1.2em;
+            text-align: center;
+        }
+        .chat-messages {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+        .message {
+            margin-bottom: 15px;
+            padding: 10px 15px;
+            border-radius: 20px;
+            max-width: 80%;
+            line-height: 1.5;
+            word-wrap: break-word;
+        }
+        .user-message {
+            align-self: flex-end;
+            background-color: #4A90E2;
+            color: white;
+            border-bottom-right-radius: 5px;
+        }
+        .ia-message {
+            align-self: flex-start;
+            background-color: #e0e0e0;
+            color: #333;
+            border-bottom-left-radius: 5px;
+        }
+        .chat-input {
+            display: flex;
+            padding: 15px;
+            border-top: 1px solid #eee;
+        }
+        .chat-input input {
+            flex-grow: 1;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 20px;
+            margin-right: 10px;
+            font-size: 1em;
+        }
+        .chat-input button {
+            background-color: #4A90E2;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        .chat-input button:hover {
+            background-color: #357ABD;
+        }
+        .loading {
+            align-self: flex-start;
+            color: #999;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <div class="chat-container">
+        <div class="chat-header">
+            Chatbot Gemini
+        </div>
+        <div class="chat-messages" id="chat-messages">
+            <div class="message ia-message">Olá! Sou sua assistente. Pergunte o que desejar.</div>
+        </div>
+        <div class="chat-input">
+            <input type="text" id="user-input" placeholder="Digite sua mensagem..." autocomplete="off">
+            <button onclick="sendMessage()" id="send-button">Enviar</button>
+        </div>
+    </div>
+
+    <script>
+        // ----------------------------------------------------
+        // LÓGICA DE CONTEXTO (Memória do Chatbot)
+        // ----------------------------------------------------
+        
+        // Array para armazenar todo o histórico de mensagens,
+        // que é a "memória" que enviamos para o Gemini a cada requisição.
+        let conversationHistory = [
+            // Mensagem de sistema (instrução) e primeira resposta da IA
+            // Note que o formato para o Gemini é {"role": "..." , "parts": [{"text": "..."}]}
+            {"role": "model", "parts": [{"text": "Olá! Sou sua assistente. Pergunte o que desejar."}]}
+        ];
+
+        const chatMessages = document.getElementById('chat-messages');
+        const userInput = document.getElementById('user-input');
+        const sendButton = document.getElementById('send-button');
+        const CHAT_API_ENDPOINT = '/chat'; // O endpoint que criamos no app.py
+
+        userInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+
+        // ----------------------------------------------------
+        // FUNÇÕES DA INTERFACE
+        // ----------------------------------------------------
+
+        function displayMessage(text, sender) {
+            const messageElement = document.createElement('div');
+            messageElement.classList.add('message');
+            messageElement.classList.add(sender === 'user' ? 'user-message' : 'ia-message');
+            messageElement.textContent = text;
+            chatMessages.appendChild(messageElement);
+            // Rolagem automática para a última mensagem
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function toggleInput(disable) {
+            userInput.disabled = disable;
+            sendButton.disabled = disable;
+            sendButton.textContent = disable ? 'Aguarde...' : 'Enviar';
+            if (disable) {
+                // Adiciona um indicador de carregamento
+                const loadingElement = document.createElement('div');
+                loadingElement.classList.add('message', 'loading');
+                loadingElement.id = 'loading-indicator';
+                loadingElement.textContent = 'Digitando...';
+                chatMessages.appendChild(loadingElement);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+            } else {
+                // Remove o indicador de carregamento
+                const loadingElement = document.getElementById('loading-indicator');
+                if (loadingElement) {
+                    loadingElement.remove();
+                }
+            }
+        }
+
+        async function sendMessage() {
+            const userText = userInput.value.trim();
+            if (!userText) return;
+
+            // 1. Mostrar a mensagem do usuário na tela
+            displayMessage(userText, 'user');
+            userInput.value = '';
+            toggleInput(true); // Bloqueia o input enquanto espera a IA
+
+            // 2. Adicionar a mensagem do usuário ao Histórico de Mensagens (Memória)
+            const userMessageForAPI = { "role": "user", "parts": [{ "text": userText }] };
+            conversationHistory.push(userMessageForAPI);
+
+            try {
+                // 3. Enviar TODO o Histórico para o Backend Python
+                const response = await fetch(CHAT_API_ENDPOINT, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    // O JSON enviado contém a lista de TODAS as mensagens
+                    body: JSON.stringify({ messages: conversationHistory }) 
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    const iaResponseText = data.response;
+
+                    // 4. Mostrar a resposta da IA na tela
+                    displayMessage(iaResponseText, 'ia');
+                    
+                    // 5. Adicionar a resposta da IA ao Histórico de Mensagens (Memória)
+                    const iaMessageForAPI = { "role": "model", "parts": [{ "text": iaResponseText }] };
+                    conversationHistory.push(iaMessageForAPI);
+
+                } else {
+                    // Tratar erros do lado do servidor (se o Flask retornar 400, 500, etc.)
+                    const errorMessage = data.error || "Erro desconhecido ao se comunicar com o servidor.";
+                    displayMessage(`[ERRO] ${errorMessage}`, 'ia');
+                    // IMPORTANTE: Se deu erro, removemos a última mensagem do usuário do histórico
+                    // para evitar que ela seja enviada novamente com erro
+                    conversationHistory.pop(); 
+                }
+
+            } catch (error) {
+                console.error("Erro de rede:", error);
+                displayMessage("Erro de conexão. Tente novamente.", 'ia');
+                conversationHistory.pop(); 
+            } finally {
+                toggleInput(false); // Desbloqueia o input
+            }
+        }
+    </script>
+</body>
+</html>
